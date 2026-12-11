@@ -1,0 +1,16 @@
+﻿{
+  "name": "roadmap-generator",
+  "version": "1.0.0",
+  "description": "Standalone Roadmap Generator with Google Sheet Ingestion, Manual Milestone Management, and Workplan Portal Sync",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "roadmap-generator",
+    "google-apps-script",
+    "workplan",
+    "now-next-later"
+  ],
+  "author": "Martin Kavanagh",
+  "license": "UNLICENSED"
+}

@@ -1,0 +1,1233 @@
+<script type="text/babel">
+  const { useState, useEffect, useMemo } = React;
+
+  const INITIAL_SAMPLE_ITEMS = [
+    {
+      id: "WS-001",
+      workstream: "Post-Trade Processing",
+      milestone: "Automated bilateral cash netting gateway and payment affirmation rule engine",
+      date: "Q1 2026",
+      horizon: "now",
+      uat: true,
+      live: true,
+      completed: true
+    },
+    {
+      id: "WS-002",
+      workstream: "Connectivity & Clearing",
+      milestone: "Regional participant bank clearing ingestion and STP straight-through protocol",
+      date: "Q2 2026",
+      horizon: "now",
+      uat: true,
+      live: false,
+      completed: false
+    },
+    {
+      id: "WS-003",
+      workstream: "Trade Lifecycle",
+      milestone: "Multi-currency multilateral netting optimization blotter with intraday liquidity monitoring",
+      date: "Q3 2026",
+      horizon: "next",
+      uat: false,
+      live: false,
+      completed: false
+    },
+    {
+      id: "WS-004",
+      workstream: "Post-Trade Processing",
+      milestone: "Predictive Nostro funding and liquidity forecasting agent with automated break detection",
+      date: "Q4 2026",
+      horizon: "next",
+      uat: false,
+      live: false,
+      completed: false
+    },
+    {
+      id: "WS-005",
+      workstream: "Connectivity & Clearing",
+      milestone: "Unified order routing protocol v3 supporting cross-venue institutional market connectivity",
+      date: "2027",
+      horizon: "later",
+      uat: false,
+      live: false,
+      completed: false
+    }
+  ];
+
+  function App() {
+    const [items, setItems] = useState(INITIAL_SAMPLE_ITEMS);
+    const [selectedWorkstream, setSelectedWorkstream] = useState("ALL");
+    const [searchQuery, setSearchQuery] = useState("");
+    const [activeModal, setActiveModal] = useState(null);
+    const [editingItem, setEditingItem] = useState(null);
+    const [toast, setToast] = useState(null);
+    const [loading, setLoading] = useState(false);
+    const [loadingMessage, setLoadingMessage] = useState("");
+
+    const [workplanConfig, setWorkplanConfig] = useState({
+      userEmail: "user@osttra.com",
+      workplanSpreadsheetId: "",
+      workplanUrl: "",
+      workplanName: "",
+      existingTabs: []
+    });
+
+    const [milestoneForm, setMilestoneForm] = useState({
+      id: "",
+      workstream: "",
+      milestone: "",
+      date: "",
+      horizon: "now",
+      uat: false,
+      live: false,
+      completed: false
+    });
+
+    const [importForm, setImportForm] = useState({
+      url: "",
+      tabName: "",
+      mode: "replace"
+    });
+
+    const [syncForm, setSyncForm] = useState({
+      tabName: ""
+    });
+
+    const [settingsForm, setSettingsForm] = useState({
+      spreadsheetId: ""
+    });
+
+    const showToast = (message, type = "success") => {
+      setToast({ message, type });
+      setTimeout(() => setToast(null), 4500);
+    };
+
+    useEffect(() => {
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler((config) => {
+            if (config) {
+              setWorkplanConfig(config);
+              setSettingsForm({ spreadsheetId: config.workplanSpreadsheetId || "" });
+            }
+          })
+          .withFailureHandler((err) => {
+            console.warn("Could not retrieve initial config:", err);
+          })
+          .apiGetInitialConfig();
+      }
+    }, []);
+
+    const workstreams = useMemo(() => {
+      const set = new Set();
+      items.forEach((item) => {
+        if (item.workstream && item.workstream.trim()) {
+          set.add(item.workstream.trim());
+        }
+      });
+      return Array.from(set).sort();
+    }, [items]);
+
+    const filteredItems = useMemo(() => {
+      return items.filter((item) => {
+        const matchesWs = selectedWorkstream === "ALL" || item.workstream === selectedWorkstream;
+        const q = searchQuery.toLowerCase().trim();
+        const matchesSearch = !q ||
+          (item.milestone && item.milestone.toLowerCase().includes(q)) ||
+          (item.id && item.id.toLowerCase().includes(q)) ||
+          (item.workstream && item.workstream.toLowerCase().includes(q)) ||
+          (item.date && item.date.toLowerCase().includes(q));
+        return matchesWs && matchesSearch;
+      });
+    }, [items, selectedWorkstream, searchQuery]);
+
+    const itemsByHorizon = useMemo(() => {
+      return {
+        now: filteredItems.filter((i) => (i.horizon || "now").toLowerCase() === "now"),
+        next: filteredItems.filter((i) => (i.horizon || "").toLowerCase() === "next"),
+        later: filteredItems.filter((i) => (i.horizon || "").toLowerCase() === "later")
+      };
+    }, [filteredItems]);
+
+    const stats = useMemo(() => {
+      return {
+        total: items.length,
+        now: items.filter((i) => (i.horizon || "now").toLowerCase() === "now").length,
+        next: items.filter((i) => (i.horizon || "").toLowerCase() === "next").length,
+        later: items.filter((i) => (i.horizon || "").toLowerCase() === "later").length,
+        uat: items.filter((i) => i.uat).length,
+        live: items.filter((i) => i.live).length,
+        completed: items.filter((i) => i.completed).length
+      };
+    }, [items]);
+
+    const handleToggleStatus = (id, field) => {
+      setItems((prev) =>
+        prev.map((item) => {
+          if (item.id === id) {
+            return { ...item, [field]: !item[field] };
+          }
+          return item;
+        })
+      );
+    };
+
+    const handleMoveHorizon = (id, newHorizon) => {
+      setItems((prev) =>
+        prev.map((item) => {
+          if (item.id === id) {
+            return { ...item, horizon: newHorizon };
+          }
+          return item;
+        })
+      );
+    };
+
+    const handleDeleteMilestone = (id) => {
+      if (confirm("Are you sure you want to remove this milestone?")) {
+        setItems((prev) => prev.filter((i) => i.id !== id));
+        showToast("Milestone removed.", "info");
+      }
+    };
+
+    const handleOpenAdd = (defaultHorizon = "now") => {
+      const nextId = "WS-" + String(items.length + 1).padStart(3, "0");
+      const defaultWs = selectedWorkstream !== "ALL" ? selectedWorkstream : (workstreams[0] || "General");
+      setMilestoneForm({
+        id: nextId,
+        workstream: defaultWs,
+        milestone: "",
+        date: defaultHorizon === "now" ? "Q1 2026" : defaultHorizon === "next" ? "Q3 2026" : "2027",
+        horizon: defaultHorizon,
+        uat: false,
+        live: false,
+        completed: false
+      });
+      setEditingItem(null);
+      setActiveModal("add");
+    };
+
+    const handleOpenEdit = (item) => {
+      setEditingItem(item);
+      setMilestoneForm({ ...item });
+      setActiveModal("edit");
+    };
+
+    const handleSaveMilestone = (e) => {
+      e.preventDefault();
+      if (!milestoneForm.milestone.trim()) {
+        alert("Please enter a milestone title or deliverable description.");
+        return;
+      }
+
+      if (editingItem) {
+        setItems((prev) =>
+          prev.map((i) => (i.id === editingItem.id ? { ...milestoneForm } : i))
+        );
+        showToast("Milestone updated successfully!");
+      } else {
+        setItems((prev) => [...prev, { ...milestoneForm }]);
+        showToast("New milestone added!");
+      }
+      setActiveModal(null);
+    };
+
+    const handleImportSheet = (e) => {
+      e.preventDefault();
+      if (!importForm.url.trim()) {
+        alert("Please enter a Google Sheet URL or Spreadsheet ID.");
+        return;
+      }
+
+      setLoading(true);
+      setLoadingMessage("Reading Google Sheet data and mapping columns...");
+
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler((res) => {
+            setLoading(false);
+            if (res && res.success) {
+              if (importForm.mode === "replace") {
+                setItems(res.items);
+              } else {
+                setItems((prev) => [...prev, ...res.items]);
+              }
+              setActiveModal(null);
+              showToast(`Successfully imported ${res.items.length} milestones from sheet "${res.sourceSheetName}"!`);
+            } else {
+              showToast(res ? res.message : "Failed to import sheet", "error");
+            }
+          })
+          .withFailureHandler((err) => {
+            setLoading(false);
+            showToast("Import error: " + (err.message || err), "error");
+          })
+          .apiImportGoogleSheetData(importForm.url.trim(), importForm.tabName.trim());
+      } else {
+        setTimeout(() => {
+          setLoading(false);
+          setActiveModal(null);
+          showToast("Sheet import verified in offline test mode!");
+        }, 1200);
+      }
+    };
+
+    const handleOpenSync = () => {
+      const defaultTab = selectedWorkstream !== "ALL"
+        ? "Workstream - " + selectedWorkstream
+        : (workstreams.length === 1 ? "Workstream - " + workstreams[0] : "Workstream - Central");
+      setSyncForm({ tabName: defaultTab });
+      setActiveModal("sync");
+    };
+
+    const handleExecuteSync = (e) => {
+      e.preventDefault();
+      const targetWorkstream = syncForm.tabName.trim() || (selectedWorkstream !== "ALL" ? selectedWorkstream : "General");
+
+      const itemsToSync = selectedWorkstream !== "ALL"
+        ? items.filter((i) => i.workstream === selectedWorkstream)
+        : items;
+
+      if (itemsToSync.length === 0) {
+        alert("No items to sync for the selected workstream.");
+        return;
+      }
+
+      setLoading(true);
+      setLoadingMessage(`Synchronizing ${itemsToSync.length} milestones to centralized Workplan Google Sheet...`);
+
+      const payload = {
+        workstream: targetWorkstream,
+        items: itemsToSync,
+        workplanSpreadsheetId: workplanConfig.workplanSpreadsheetId
+      };
+
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler((res) => {
+            setLoading(false);
+            if (res && res.success) {
+              setWorkplanConfig((prev) => ({
+                ...prev,
+                workplanSpreadsheetId: res.spreadsheetId,
+                workplanUrl: res.spreadsheetUrl
+              }));
+              setActiveModal(null);
+              showToast(res.message || "Successfully synced to Workplan portal tab!");
+            } else {
+              showToast("Sync issue: " + (res ? res.message : "Unknown error"), "error");
+            }
+          })
+          .withFailureHandler((err) => {
+            setLoading(false);
+            showToast("Sync error: " + (err.message || err), "error");
+          })
+          .apiSyncToWorkplan(payload);
+      } else {
+        setTimeout(() => {
+          setLoading(false);
+          setActiveModal(null);
+          showToast(`Synced ${itemsToSync.length} milestones to tab "${targetWorkstream}" in Workplan!`);
+        }, 1200);
+      }
+    };
+
+    const handleSaveSettings = (e) => {
+      e.preventDefault();
+      const id = settingsForm.spreadsheetId.trim();
+      if (!id) {
+        alert("Please enter a valid Google Spreadsheet ID or URL.");
+        return;
+      }
+
+      setLoading(true);
+      setLoadingMessage("Updating Centralized Workplan Spreadsheet ID...");
+
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler((res) => {
+            setLoading(false);
+            setWorkplanConfig((prev) => ({ ...prev, workplanSpreadsheetId: res.spreadsheetId }));
+            setActiveModal(null);
+            showToast("Workplan Spreadsheet linked successfully!");
+          })
+          .withFailureHandler((err) => {
+            setLoading(false);
+            showToast("Error updating spreadsheet ID: " + (err.message || err), "error");
+          })
+          .apiSetWorkplanSpreadsheetId(id);
+      } else {
+        setLoading(false);
+        setWorkplanConfig((prev) => ({ ...prev, workplanSpreadsheetId: id }));
+        setActiveModal(null);
+        showToast("Workplan Spreadsheet updated (test mode)!");
+      }
+    };
+
+    const handleCreateMasterSheet = () => {
+      setLoading(true);
+      setLoadingMessage("Creating new Master Workplan spreadsheet in Google Drive...");
+
+      if (typeof google !== "undefined" && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler((res) => {
+            setLoading(false);
+            if (res && res.success) {
+              setWorkplanConfig((prev) => ({
+                ...prev,
+                workplanSpreadsheetId: res.spreadsheetId,
+                workplanUrl: res.spreadsheetUrl,
+                workplanName: res.name
+              }));
+              setSettingsForm({ spreadsheetId: res.spreadsheetId });
+              showToast("Master Workplan created and linked!");
+            }
+          })
+          .withFailureHandler((err) => {
+            setLoading(false);
+            showToast("Creation failed: " + (err.message || err), "error");
+          })
+          .apiCreateCentralizedWorkplanSpreadsheet("OSTTRA Master Workplan - Centralized Roadmaps");
+      } else {
+        setTimeout(() => {
+          setLoading(false);
+          showToast("Master Workplan created (test mode)!");
+        }, 1200);
+      }
+    };
+
+    return (
+      <div className="min-h-screen flex flex-col bg-slate-50 text-slate-800">
+        {toast && (
+          <div className="fixed bottom-6 right-6 z-50 animate-bounce duration-300">
+            <div className={`flex items-center gap-3 px-5 py-3 rounded-xl shadow-2xl text-white font-medium text-sm ${
+              toast.type === "error" ? "bg-rose-600" : toast.type === "info" ? "bg-indigo-600" : "bg-emerald-600"
+            }`}>
+              <span>{toast.message}</span>
+              <button onClick={() => setToast(null)} className="ml-2 hover:opacity-75 font-bold">?</button>
+            </div>
+          </div>
+        )}
+
+        {loading && (
+          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50">
+            <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-md w-full mx-4 flex flex-col items-center text-center">
+              <div className="w-12 h-12 border-4 border-[#00A3A6] border-t-transparent rounded-full animate-spin mb-4"></div>
+              <h3 className="text-base font-bold text-slate-900 mb-1">Processing Action</h3>
+              <p className="text-xs text-slate-500">{loadingMessage || "Please wait a moment..."}</p>
+            </div>
+          </div>
+        )}
+
+        <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-2xs">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#008285] to-[#00A3A6] flex items-center justify-center text-white font-black text-lg shadow-sm shadow-[#00A3A6]/30">
+                RG
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-base font-extrabold text-slate-900 tracking-tight">Roadmap Generator</h1>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-[#008285] border border-teal-200">
+                    OSTTRA
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 font-medium leading-none">
+                  Now, Next & Later Delivery Matrix
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              {workplanConfig.workplanUrl ? (
+                <a
+                  href={workplanConfig.workplanUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 transition-colors"
+                  title="Open Centralized Workplan Google Sheet"
+                >
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span className="truncate max-w-[180px]">
+                    {workplanConfig.workplanName || "Central Workplan Linked"}
+                  </span>
+                  <svg className="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                  </svg>
+                </a>
+              ) : (
+                <button
+                  onClick={() => setActiveModal("settings")}
+                  className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-xs font-semibold hover:bg-slate-200 transition-colors"
+                >
+                  <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+                  <span>Link Workplan Sheet</span>
+                </button>
+              )}
+
+              <div className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium border border-slate-200 hidden sm:block">
+                {workplanConfig.userEmail || "user@osttra.com"}
+              </div>
+
+              <button
+                onClick={() => setActiveModal("settings")}
+                className="p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-transparent hover:border-slate-200 transition-colors"
+                title="Configure Centralized Workplan Spreadsheet"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <section className="bg-white border-b border-slate-200 py-3.5 shadow-2xs">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-3 flex-1">
+              <div className="relative min-w-[200px]">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
+                  Workstream Filter
+                </label>
+                <select
+                  value={selectedWorkstream}
+                  onChange={(e) => setSelectedWorkstream(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#00A3A6] focus:border-transparent cursor-pointer shadow-2xs"
+                >
+                  <option value="ALL">All Workstreams ({items.length})</option>
+                  {workstreams.map((ws) => (
+                    <option key={ws} value={ws}>
+                      {ws} ({items.filter((i) => i.workstream === ws).length})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex-1 min-w-[180px]">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
+                  Search Deliverables
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter by title, ID or date..."
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#00A3A6] focus:border-transparent shadow-2xs"
+                  />
+                  <svg className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1 md:pt-0">
+              <button
+                onClick={() => handleOpenAdd("now")}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#00A3A6] hover:bg-[#008285] text-white text-xs font-bold shadow-xs hover:shadow-md transition-all"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>Add Milestone</span>
+              </button>
+
+              <button
+                onClick={() => setActiveModal("import")}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-slate-300 transition-all"
+              >
+                <svg className="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                </svg>
+                <span>Import Sheet</span>
+              </button>
+
+              <button
+                onClick={handleOpenSync}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-bold shadow-xs hover:shadow-md transition-all"
+                title="Sync roadmap deliverables to the centralized Workplan portal sheet"
+              >
+                <svg className="w-4 h-4 text-emerald-100" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                <span>Sync to Workplan</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <div className="bg-slate-100/70 border-b border-slate-200 py-2">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between text-xs text-slate-600 gap-3">
+            <div className="flex items-center gap-4">
+              <span className="font-semibold text-slate-700">Total Milestones: <b className="text-slate-900">{stats.total}</b></span>
+              <span className="text-slate-300">|</span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                Now: <b>{stats.now}</b>
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-blue-500"></span>
+                Next: <b>{stats.next}</b>
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                Later: <b>{stats.later}</b>
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold text-[10px]">
+                UAT Ready: {stats.uat}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-[10px]">
+                Live in Prod: {stats.live}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-bold text-[10px]">
+                Completed: {stats.completed}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          {items.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-12 text-center max-w-2xl mx-auto my-12 shadow-sm">
+              <div className="w-16 h-16 rounded-full bg-teal-50 text-[#00A3A6] flex items-center justify-center mx-auto mb-4">
+                <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+              </div>
+              <h3 className="text-lg font-bold text-slate-900 mb-2">No Milestones Found</h3>
+              <p className="text-sm text-slate-500 mb-6">
+                Get started by importing your existing Google Sheet or create milestones manually.
+              </p>
+              <div className="flex items-center justify-center gap-4">
+                <button
+                  onClick={() => setActiveModal("import")}
+                  className="px-4 py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs hover:bg-slate-800 transition-colors"
+                >
+                  Import Google Sheet
+                </button>
+                <button
+                  onClick={() => handleOpenAdd("now")}
+                  className="px-4 py-2.5 rounded-xl bg-[#00A3A6] text-white font-bold text-xs hover:bg-[#008285] transition-colors"
+                >
+                  + Add First Milestone
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
+              <HorizonColumn
+                title="NOW"
+                subtitle="In-Flight & Immediate Priority"
+                horizonKey="now"
+                badgeColor="bg-emerald-600"
+                borderColor="border-emerald-200"
+                items={itemsByHorizon.now}
+                onAdd={() => handleOpenAdd("now")}
+                onEdit={handleOpenEdit}
+                onDelete={handleDeleteMilestone}
+                onToggleStatus={handleToggleStatus}
+                onMoveHorizon={handleMoveHorizon}
+              />
+
+              <HorizonColumn
+                title="NEXT"
+                subtitle="Planned Next 1 - 2 Quarters"
+                horizonKey="next"
+                badgeColor="bg-blue-600"
+                borderColor="border-blue-200"
+                items={itemsByHorizon.next}
+                onAdd={() => handleOpenAdd("next")}
+                onEdit={handleOpenEdit}
+                onDelete={handleDeleteMilestone}
+                onToggleStatus={handleToggleStatus}
+                onMoveHorizon={handleMoveHorizon}
+              />
+
+              <HorizonColumn
+                title="LATER"
+                subtitle="Strategic & Extended Backlog"
+                horizonKey="later"
+                badgeColor="bg-slate-700"
+                borderColor="border-slate-300"
+                items={itemsByHorizon.later}
+                onAdd={() => handleOpenAdd("later")}
+                onEdit={handleOpenEdit}
+                onDelete={handleDeleteMilestone}
+                onToggleStatus={handleToggleStatus}
+                onMoveHorizon={handleMoveHorizon}
+              />
+            </div>
+          )}
+        </main>
+
+        {(activeModal === "add" || activeModal === "edit") && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in duration-200">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                <h3 className="font-extrabold text-slate-900 text-sm">
+                  {activeModal === "add" ? "Create New Milestone" : "Edit Milestone Details"}
+                </h3>
+                <button onClick={() => setActiveModal(null)} className="text-slate-400 hover:text-slate-600 text-lg font-bold">?</button>
+              </div>
+
+              <form onSubmit={handleSaveMilestone} className="p-6 space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">ID / Reference</label>
+                    <input
+                      type="text"
+                      value={milestoneForm.id}
+                      onChange={(e) => setMilestoneForm({ ...milestoneForm, id: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-800 font-mono focus:ring-2 focus:ring-[#00A3A6] focus:outline-none"
+                      placeholder="WS-001"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Target Date / Quarter</label>
+                    <input
+                      type="text"
+                      value={milestoneForm.date}
+                      onChange={(e) => setMilestoneForm({ ...milestoneForm, date: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:ring-2 focus:ring-[#00A3A6] focus:outline-none"
+                      placeholder="e.g. Q1 2026 or 2026-04-30"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Workstream Name</label>
+                  <input
+                    type="text"
+                    value={milestoneForm.workstream}
+                    onChange={(e) => setMilestoneForm({ ...milestoneForm, workstream: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:ring-2 focus:ring-[#00A3A6] focus:outline-none"
+                    placeholder="e.g. Post-Trade Processing, FX, Core Platform"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Milestone Deliverable / Description</label>
+                  <textarea
+                    rows="3"
+                    value={milestoneForm.milestone}
+                    onChange={(e) => setMilestoneForm({ ...milestoneForm, milestone: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg p-3 text-xs text-slate-800 focus:ring-2 focus:ring-[#00A3A6] focus:outline-none leading-relaxed"
+                    placeholder="Provide a concise description of the functional deliverable or architectural milestone..."
+                    required
+                  ></textarea>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Horizon Bucket</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {["now", "next", "later"].map((hz) => (
+                      <button
+                        key={hz}
+                        type="button"
+                        onClick={() => setMilestoneForm({ ...milestoneForm, horizon: hz })}
+                        className={`py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider border transition-all ${
+                          milestoneForm.horizon === hz
+                            ? hz === "now"
+                              ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                              : hz === "next"
+                              ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                              : "bg-slate-800 text-white border-slate-800 shadow-xs"
+                            : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        {hz}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100">
+                  <label className="block text-xs font-bold text-slate-700 mb-2">Delivery Status Flags</label>
+                  <div className="flex items-center gap-6">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={milestoneForm.uat}
+                        onChange={(e) => setMilestoneForm({ ...milestoneForm, uat: e.target.checked })}
+                        className="w-4 h-4 rounded text-[#00A3A6] border-slate-300 focus:ring-0"
+                      />
+                      <span>UAT Ready</span>
+                    </label>
+
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={milestoneForm.live}
+                        onChange={(e) => setMilestoneForm({ ...milestoneForm, live: e.target.checked })}
+                        className="w-4 h-4 rounded text-[#00A3A6] border-slate-300 focus:ring-0"
+                      />
+                      <span>Live in Prod</span>
+                    </label>
+
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={milestoneForm.completed}
+                        onChange={(e) => setMilestoneForm({ ...milestoneForm, completed: e.target.checked })}
+                        className="w-4 h-4 rounded text-[#00A3A6] border-slate-300 focus:ring-0"
+                      />
+                      <span>Completed</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="pt-4 flex items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal(null)}
+                    className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-800 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-xl bg-[#00A3A6] hover:bg-[#008285] text-white text-xs font-bold shadow-sm transition-all"
+                  >
+                    {activeModal === "add" ? "Create Milestone" : "Save Changes"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {activeModal === "import" && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in duration-200">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                <h3 className="font-extrabold text-slate-900 text-sm">Import from Google Sheet</h3>
+                <button onClick={() => setActiveModal(null)} className="text-slate-400 hover:text-slate-600 text-lg font-bold">?</button>
+              </div>
+
+              <form onSubmit={handleImportSheet} className="p-6 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Google Sheet URL or Spreadsheet ID</label>
+                  <input
+                    type="text"
+                    value={importForm.url}
+                    onChange={(e) => setImportForm({ ...importForm, url: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-[#00A3A6] focus:outline-none font-mono"
+                    placeholder="https://docs.google.com/spreadsheets/d/.../edit"
+                    required
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Paste the full browser URL of the Google Sheet you want to load.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tab Name (Optional)</label>
+                  <input
+                    type="text"
+                    value={importForm.tabName}
+                    onChange={(e) => setImportForm({ ...importForm, tabName: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:ring-2 focus:ring-[#00A3A6] focus:outline-none"
+                    placeholder="Leave blank to use the first sheet tab"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">Import Mode</label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className={`flex items-center gap-2 p-3 rounded-xl border cursor-pointer text-xs font-semibold ${
+                      importForm.mode === "replace" ? "bg-teal-50 border-[#00A3A6] text-[#008285]" : "bg-white border-slate-200 text-slate-600"
+                    }`}>
+                      <input
+                        type="radio"
+                        name="importMode"
+                        checked={importForm.mode === "replace"}
+                        onChange={() => setImportForm({ ...importForm, mode: "replace" })}
+                        className="text-[#00A3A6]"
+                      />
+                      <span>Replace Current Board</span>
+                    </label>
+
+                    <label className={`flex items-center gap-2 p-3 rounded-xl border cursor-pointer text-xs font-semibold ${
+                      importForm.mode === "append" ? "bg-teal-50 border-[#00A3A6] text-[#008285]" : "bg-white border-slate-200 text-slate-600"
+                    }`}>
+                      <input
+                        type="radio"
+                        name="importMode"
+                        checked={importForm.mode === "append"}
+                        onChange={() => setImportForm({ ...importForm, mode: "append" })}
+                        className="text-[#00A3A6]"
+                      />
+                      <span>Append to Board</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1">
+                  <div className="font-bold text-slate-800 flex items-center gap-1.5 mb-1">
+                    <svg className="w-4 h-4 text-[#00A3A6]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    Expected Column Headers:
+                  </div>
+                  <p className="font-mono text-[10px] text-slate-700 bg-white p-2 rounded border border-slate-200">
+                    ID | Workstream | Milestone | Date | UAT | Live | Completed
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    The importer automatically resolves column variations, checkboxes, and calculates Now/Next/Later horizons from dates.
+                  </p>
+                </div>
+
+                <div className="pt-2 flex items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal(null)}
+                    className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-xl bg-[#00A3A6] hover:bg-[#008285] text-white text-xs font-bold shadow-sm transition-all"
+                  >
+                    Import & Map Deliverables
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {activeModal === "sync" && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in duration-200">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                <h3 className="font-extrabold text-slate-900 text-sm">Sync to Centralized Workplan</h3>
+                <button onClick={() => setActiveModal(null)} className="text-slate-400 hover:text-slate-600 text-lg font-bold">?</button>
+              </div>
+
+              <form onSubmit={handleExecuteSync} className="p-6 space-y-4">
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                    Target Centralized Workplan Sheet:
+                  </div>
+                  <div className="font-mono text-[11px] truncate text-emerald-800">
+                    {workplanConfig.workplanName || "OSTTRA Master Workplan - Centralized Roadmaps"}
+                  </div>
+                  {workplanConfig.workplanUrl && (
+                    <a
+                      href={workplanConfig.workplanUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#008285] hover:underline mt-1"
+                    >
+                      <span>Open Master Spreadsheet</span>
+                      <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                      </svg>
+                    </a>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Target Workstream Tab Name</label>
+                  <input
+                    type="text"
+                    value={syncForm.tabName}
+                    onChange={(e) => setSyncForm({ ...syncForm, tabName: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-[#00A3A6] focus:outline-none"
+                    placeholder="e.g. Workstream - Equity Swaps"
+                    required
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    This creates or updates a dedicated tab inside the Central Workplan Sheet.
+                  </p>
+                </div>
+
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1 text-slate-600">
+                  <div className="font-bold text-slate-800">Sync Payload Breakdown:</div>
+                  <div className="flex justify-between text-[11px]">
+                    <span>Items to write:</span>
+                    <span className="font-bold text-slate-900">
+                      {selectedWorkstream !== "ALL" ? items.filter((i) => i.workstream === selectedWorkstream).length : items.length} milestones
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[11px]">
+                    <span>Headers & Layout:</span>
+                    <span className="text-slate-700 font-semibold">Standard 9-Column with Checkboxes</span>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal(null)}
+                    className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-bold shadow-sm transition-all"
+                  >
+                    Confirm & Sync Tab
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {activeModal === "settings" && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in duration-200">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                <h3 className="font-extrabold text-slate-900 text-sm">Centralized Workplan Configuration</h3>
+                <button onClick={() => setActiveModal(null)} className="text-slate-400 hover:text-slate-600 text-lg font-bold">?</button>
+              </div>
+
+              <div className="p-6 space-y-5">
+                <form onSubmit={handleSaveSettings} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Centralized Spreadsheet ID or URL
+                    </label>
+                    <input
+                      type="text"
+                      value={settingsForm.spreadsheetId}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, spreadsheetId: e.target.value })}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-[#00A3A6] focus:outline-none font-mono"
+                      placeholder="Paste Google Sheet URL or ID"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      All workstream tabs will be saved into this single master spreadsheet.
+                    </p>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-xl bg-[#00A3A6] hover:bg-[#008285] text-white text-xs font-bold shadow-xs transition-colors"
+                    >
+                      Save Spreadsheet Link
+                    </button>
+                  </div>
+                </form>
+
+                <div className="relative flex py-1 items-center">
+                  <div className="flex-grow border-t border-slate-200"></div>
+                  <span className="flex-shrink mx-3 text-slate-400 text-[10px] font-bold uppercase tracking-wider">Or</span>
+                  <div className="flex-grow border-t border-slate-200"></div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">Need a fresh Workplan sheet?</div>
+                    <div className="text-[11px] text-slate-500">Automatically generates the master spreadsheet in your Google Drive.</div>
+                  </div>
+                  <button
+                    onClick={handleCreateMasterSheet}
+                    type="button"
+                    className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors whitespace-nowrap ml-3"
+                  >
+                    Create in Drive
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function HorizonColumn({
+    title,
+    subtitle,
+    horizonKey,
+    badgeColor,
+    borderColor,
+    items,
+    onAdd,
+    onEdit,
+    onDelete,
+    onToggleStatus,
+    onMoveHorizon
+  }) {
+    return (
+      <div className={`flex flex-col rounded-2xl bg-slate-100/80 border ${borderColor} p-4 shadow-2xs min-h-[500px]`}>
+        <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
+          <div className="flex items-center gap-2">
+            <span className={`text-[11px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full text-white shadow-2xs ${badgeColor}`}>
+              {title}
+            </span>
+            <span className="text-xs font-bold text-slate-500">({items.length})</span>
+          </div>
+          <button
+            onClick={onAdd}
+            className="text-xs font-bold text-[#008285] hover:text-[#00A3A6] flex items-center gap-1 hover:underline"
+            title={`Add milestone to ${title}`}
+          >
+            <span>+ Add</span>
+          </button>
+        </div>
+
+        <p className="text-[11px] text-slate-500 font-medium mb-3 px-1">{subtitle}</p>
+
+        <div className="flex-1 space-y-3 overflow-y-auto max-h-[75vh] pr-1">
+          {items.length === 0 ? (
+            <div className="h-32 flex flex-col items-center justify-center text-center rounded-xl border border-dashed border-slate-300 text-slate-400 text-xs p-4">
+              <span>No deliverables in {title}</span>
+              <button
+                onClick={onAdd}
+                className="mt-2 text-[11px] font-bold text-[#008285] hover:underline"
+              >
+                + Add one now
+              </button>
+            </div>
+          ) : (
+            items.map((item) => (
+              <MilestoneCard
+                key={item.id}
+                item={item}
+                onEdit={() => onEdit(item)}
+                onDelete={() => onDelete(item.id)}
+                onToggleStatus={(field) => onToggleStatus(item.id, field)}
+                onMoveHorizon={(hz) => onMoveHorizon(item.id, hz)}
+              />
+            ))
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function MilestoneCard({ item, onEdit, onDelete, onToggleStatus, onMoveHorizon }) {
+    return (
+      <div className={`bg-white rounded-xl p-4 shadow-2xs card-interactive ${
+        item.completed ? "bg-slate-50/80 border-slate-200" : ""
+      }`}>
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-[10px] font-bold tracking-tight px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 truncate max-w-[170px]">
+            {item.workstream || "General"}
+          </span>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-mono text-slate-400">{item.id}</span>
+            <select
+              value={item.horizon || "now"}
+              onChange={(e) => onMoveHorizon(e.target.value)}
+              className="text-[9px] font-bold uppercase bg-slate-100 border border-slate-200 rounded px-1 py-0.5 text-slate-600 focus:outline-none cursor-pointer"
+              title="Move Horizon"
+            >
+              <option value="now">Now</option>
+              <option value="next">Next</option>
+              <option value="later">Later</option>
+            </select>
+          </div>
+        </div>
+
+        <h4
+          onClick={onEdit}
+          className={`text-xs font-semibold leading-relaxed mb-3 cursor-pointer hover:text-[#00A3A6] transition-colors ${
+            item.completed ? "text-slate-500 line-through" : "text-slate-900"
+          }`}
+          title="Click to edit deliverable details"
+        >
+          {item.milestone}
+        </h4>
+
+        {item.date && (
+          <div className="flex items-center gap-1 text-[10px] font-medium text-slate-500 mb-3">
+            <svg className="w-3 h-3 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+            </svg>
+            <span>{item.date}</span>
+          </div>
+        )}
+
+        <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[10px]">
+          <div className="flex items-center gap-3">
+            <label
+              className={`flex items-center gap-1 cursor-pointer font-bold px-1.5 py-0.5 rounded transition-all ${
+                item.uat ? "bg-indigo-50 text-indigo-700 border border-indigo-200" : "text-slate-400 hover:text-slate-600"
+              }`}
+              title="Toggle UAT status"
+            >
+              <input
+                type="checkbox"
+                checked={!!item.uat}
+                onChange={() => onToggleStatus("uat")}
+                className="w-3 h-3 rounded"
+              />
+              <span>UAT</span>
+            </label>
+
+            <label
+              className={`flex items-center gap-1 cursor-pointer font-bold px-1.5 py-0.5 rounded transition-all ${
+                item.live ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "text-slate-400 hover:text-slate-600"
+              }`}
+              title="Toggle Live/Production status"
+            >
+              <input
+                type="checkbox"
+                checked={!!item.live}
+                onChange={() => onToggleStatus("live")}
+                className="w-3 h-3 rounded"
+              />
+              <span>LIVE</span>
+            </label>
+
+            <label
+              className={`flex items-center gap-1 cursor-pointer font-bold px-1.5 py-0.5 rounded transition-all ${
+                item.completed ? "bg-green-100 text-green-800 border border-green-300" : "text-slate-400 hover:text-slate-600"
+              }`}
+              title="Toggle Completed status"
+            >
+              <input
+                type="checkbox"
+                checked={!!item.completed}
+                onChange={() => onToggleStatus("completed")}
+                className="w-3 h-3 rounded"
+              />
+              <span>DONE</span>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              onClick={onEdit}
+              className="p-1 rounded text-slate-400 hover:text-[#00A3A6] hover:bg-slate-100 transition-colors"
+              title="Edit Milestone"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+              </svg>
+            </button>
+            <button
+              onClick={onDelete}
+              className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-slate-100 transition-colors"
+              title="Delete Milestone"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const container = document.getElementById("root");
+  if (container) {
+    const root = ReactDOM.createRoot(container);
+    root.render(<App />);
+  }
+</script>
